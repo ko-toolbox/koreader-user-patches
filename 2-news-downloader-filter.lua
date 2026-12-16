@@ -8,6 +8,14 @@
 -- Skipped items don't count towards a feed's `limit`: with limit = 3 you
 -- still get the first 3 articles that pass the filters.
 --
+-- It also deletes, at the start of each sync, the articles older than
+-- KEEP_DAYS (by the date at the start of their file name, which is the
+-- article's publication date; by the file's date when there is none), with
+-- their reading data (.sdr) and history entry, the way the file browser
+-- deletes a book. Only article files in the feed folders of the News
+-- downloader's folder are touched; feed_config.lua never is. A feed folder
+-- left empty is removed. Set KEEP_DAYS to nil to keep everything.
+--
 -- Patterns are Lua patterns (https://www.lua.org/manual/5.1/manual.html#5.4.1):
 -- escape "-" as "%-" and "." as "%.". Titles are matched as written, case
 -- included, after HTML entities are decoded.
@@ -26,9 +34,61 @@ local SKIP_TITLES = {
     "[Mm]étéo",
 }
 
+local KEEP_DAYS = 5
+
 local logger = require("logger")
 local userpatch = require("userpatch")
 local util = require("util")
+
+local ARTICLE_EXT = { epub = true, html = true, htm = true, pdf = true }
+
+-- Publication time from a News downloader file name, "26-12-16_07-46_Title.epub".
+local function nameTime(name)
+    local y, mo, d, h, mi = name:match("^(%d%d)%-(%d%d)%-(%d%d)_(%d%d)%-(%d%d)_")
+    if not y then return nil end
+    return os.time{ year = 2000 + tonumber(y), month = tonumber(mo), day = tonumber(d),
+                    hour = tonumber(h), min = tonumber(mi), sec = 0 }
+end
+
+local function deleteArticle(path)
+    if not os.remove(path) then return false end
+    -- Same clean-up as FileManager:deleteFile(); each step is optional.
+    pcall(function() require("docsettings").updateLocation(path) end)
+    pcall(function() require("readhistory"):fileDeleted(path) end)
+    pcall(function() require("readcollection"):removeItem(path) end)
+    pcall(function() require("ui/widget/booklist").resetBookInfoCache(path) end)
+    return true
+end
+
+-- Deletes articles older than keep_days in the feed folders of `dir`.
+-- Returns how many were deleted.
+local function purgeOld(dir, keep_days, now)
+    local lfs = require("libs/libkoreader-lfs")
+    if not dir or not keep_days or lfs.attributes(dir, "mode") ~= "directory" then return 0 end
+    if dir:sub(-1) ~= "/" then dir = dir .. "/" end
+    local cutoff = (now or os.time()) - keep_days * 86400
+    local deleted = 0
+    for feed in lfs.dir(dir) do
+        local feed_dir = dir .. feed
+        if feed:sub(1, 1) ~= "." and lfs.attributes(feed_dir, "mode") == "directory" then
+            local old = {}
+            for name in lfs.dir(feed_dir) do
+                local ext = name:match("%.([^.]+)$")
+                local path = feed_dir .. "/" .. name
+                if name:sub(1, 1) ~= "." and ext and ARTICLE_EXT[ext:lower()]
+                        and lfs.attributes(path, "mode") == "file" then
+                    local t = nameTime(name) or lfs.attributes(path, "modification")
+                    if t and t < cutoff then old[#old + 1] = path end
+                end
+            end
+            for _, path in ipairs(old) do
+                if deleteArticle(path) then deleted = deleted + 1 end
+            end
+            lfs.rmdir(feed_dir) -- only succeeds when the folder is empty
+        end
+    end
+    return deleted
+end
 
 -- Some feeds (franceinfo) come out of KOReader's feed parser with accented
 -- letters as single Latin-1 bytes mixed with UTF-8: "M\233t\233o" instead of
@@ -113,6 +173,12 @@ userpatch.registerPatchPluginFunc("newsdownloader", function(plugin)
     local orig_load = plugin.loadConfigAndProcessFeeds
     plugin.loadConfigAndProcessFeeds = function(self, ...)
         seen_links, seen_titles = {}, {}
+        local ok, n = pcall(purgeOld, self.download_dir, KEEP_DAYS)
+        if not ok then
+            logger.warn("news-downloader-filter: purge failed:", n)
+        elseif n > 0 then
+            logger.info("news-downloader-filter: deleted", n, "articles older than", KEEP_DAYS, "days")
+        end
         return orig_load(self, ...)
     end
 

@@ -51,11 +51,23 @@ Makes KOReader's News downloader (Tools > News downloader) skip what isn't worth
 - Skipped items don't count towards a feed's `limit`: with `limit = 3` you still get 3 articles that pass the filters.
 - Some feeds (franceinfo) reach the plugin with accented letters as stray Latin-1 bytes; titles are re-encoded to UTF-8 before matching, so `Météo` matches them too.
 - If filtering fails for any reason, the feed is processed unfiltered: the sync never breaks.
+- **Purge:** at the start of each sync, articles older than `KEEP_DAYS` (5 by default) are deleted, judged by the publication date at the start of their file name (`26-12-16_07-46_…`), or by the file's date when there is none. Their reading data (`.sdr`), history and collection entries go with them, as when the file browser deletes a book. Only article files (`.epub`, `.html`, `.htm`, `.pdf`) in the feed folders are touched, never `feed_config.lua`; a feed folder left empty is removed.
 
-**Settings:** edit `SKIP_LINKS` and `SKIP_TITLES` at the top of the file (Lua patterns: escape `-` as `%-`).
+**Settings:** edit `SKIP_LINKS` and `SKIP_TITLES` at the top of the file (Lua patterns: escape `-` as `%-`), and `KEEP_DAYS` (`nil` keeps every article).
 
 **Requirements:**
 - None. Each skipped item is logged (`news-downloader-filter: skipping …`) in `crash.log` if you want to check what was left out.
+
+## 2-news-folder-newest-first.lua
+Lists the News downloader's articles newest first in its feed folders, and only there: the rest of the file browser keeps your own sort order.
+
+**How it works:**
+- The News downloader names each article after its publication date (`26-12-16_07-46_Title.epub`), so sorting by name lists the oldest first, and sorting by date follows the download order (a sync fetches the newest article first).
+- The patch wraps `FileChooser:genItemTable()`: in a direct sub-folder of the News downloader's folder (its *Change download folder* setting, `<data dir>/news/` by default), files are sorted by name, reversed, whatever the file browser's sort settings say. Anywhere else nothing changes.
+- If sorting fails for any reason, the folder is listed in the usual order.
+
+**Requirements:**
+- None. Pairs well with `2-news-downloader-filter.lua`.
 
 ---
 
