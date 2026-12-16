@@ -8,6 +8,11 @@
 -- each feed folder by name, reversed, whatever the file browser's sort
 -- settings are.
 --
+-- In those folders, an article is listed by its title alone: the
+-- "26-12-16_07-46_" prefix and the ".epub" suffix are hidden, and its
+-- publication date ("16/12 07:46") is shown on the right instead of its
+-- size. Only what is shown changes; files keep their names.
+--
 -- The News downloader's folder is read from its settings (Tools > News
 -- downloader > Settings > Change download folder), <data dir>/news/ by
 -- default.
@@ -30,6 +35,17 @@ local function newsFolder()
         custom = DataStorage:getFullDataDir() .. "/news"
     end
     return realDir(custom)
+end
+
+-- "26-12-16_07-46_Title.epub" -> "Title", publication time; nil without the prefix.
+local function splitName(name)
+    local y, mo, d, h, mi, rest = name:match("^(%d%d)%-(%d%d)%-(%d%d)_(%d%d)%-(%d%d)_(.+)$")
+    if not y then return nil end
+    local title = rest:gsub("%.[%w]+$", "")
+    if title == "" then return nil end
+    local t = os.time{ year = 2000 + tonumber(y), month = tonumber(mo), day = tonumber(d),
+                       hour = tonumber(h), min = tonumber(mi), sec = 0 }
+    return title, t
 end
 
 -- Is `path` one of the feed folders, a direct sub-folder of the news folder?
@@ -62,6 +78,15 @@ function FileChooser:genItemTable(dirs, files, path)
     if not done then
         logger.warn("news-folder-newest-first: falling back to the usual order:", item_table)
         return orig_genItemTable(self, dirs, files, path)
+    end
+    for _, item in ipairs(item_table) do
+        if item.is_file and type(item.text) == "string" then
+            local title, t = splitName(item.text)
+            if title then
+                item.text = title
+                item.mandatory = os.date("%d/%m %H:%M", t)
+            end
+        end
     end
     return item_table
 end

@@ -43,20 +43,23 @@ Adds a Dashboard button (house icon) as the first, leftmost icon of the top menu
 - Remembered tab positions shift by one the first time (the new icon takes the first slot).
 
 ## 2-news-downloader-filter.lua
-Makes KOReader's News downloader (Tools > News downloader) skip what isn't worth reading on an e-reader: radio and TV replays, videos, weather reports, and the same article listed in several sections of a news site.
+Makes KOReader's News downloader (Tools > News downloader) keep only what is worth reading on an e-reader: no radio or TV replays, video pages, video transcripts, weather reports or short news briefs, no article twice, short titles in the file browser, and articles older than 5 days deleted.
 
 **How it works:**
-- Uses `userpatch.registerPatchPluginFunc("newsdownloader", …)` to wrap the plugin's `processFeed()`: before anything is downloaded, items whose link matches `SKIP_LINKS` (e.g. `/replay-radio/`, `/video/`) or whose title matches `SKIP_TITLES` (e.g. `^VIDEO`, `Météo`) are removed from the feed.
-- Wraps `downloadFeed()` and `createFromDescription()` to remember the links and titles downloaded during the current sync; a later feed listing the same article skips it. The memory is reset at the start of each sync.
-- Skipped items don't count towards a feed's `limit`: with `limit = 3` you still get 3 articles that pass the filters.
-- Some feeds (franceinfo) reach the plugin with accented letters as stray Latin-1 bytes; titles are re-encoded to UTF-8 before matching, so `Météo` matches them too.
-- If filtering fails for any reason, the feed is processed unfiltered: the sync never breaks.
+- Uses `userpatch.registerPatchPluginFunc("newsdownloader", …)` to wrap the plugin's `processFeed()`: before anything is downloaded, items whose link matches `SKIP_LINKS` (e.g. `/replay-radio/`, `/video/`) or whose title matches `SKIP_TITLES` (e.g. `^VIDEO`, `Météo`) are removed from the feed, and so are articles already downloaded from another feed during the same sync.
+- Wraps the plugin's `epubdownloadbackend.createEpub()`, which receives each downloaded page:
+  - The page is lightened (scripts, styles, inline icons, buttons, forms and comments cut), then the article is cut out of it with the feed's `filter_element` selectors (`div.c-body`, `article`, `div#text`…). KOReader's own HTML reader stops after 5000 elements, so on heavy pages it missed the article and kept the whole page with its menus and "related articles". `DROP_ELEMENTS` (franceinfo's "À lire aussi" boxes, photo captions) and the feed's `block_element` are removed, and links are unwrapped (the reader shows them as small raised text). The article starts with its full title, in bold.
+  - The article is rejected, not saved, when its page matches `SKIP_PAGES` (franceinfo video pages), its text contains one of `SKIP_TEXTS` (franceinfo video transcripts) or has fewer than `MIN_WORDS` words (350: news briefs). Rejected links are remembered for `KEEP_DAYS` in `.news-filter-rejected.lua` in the news folder, so the next sync doesn't download them again.
+- Skipped and rejected articles don't count towards a feed's `limit`: with `limit = 3` you get 3 articles that pass the filters, when the feed has them.
+- **Titles:** the file name (and the book title) is shortened to `MAX_TITLE` characters (45: one line of the file browser on a 6" screen): a `REPORTAGE.`-style prefix is dropped, a leading quote is dropped when a colon follows it, straight quotes become typographic ones and the colon a dash (KOReader would turn `" : ? /` into `_`). The article itself keeps its full title.
+- **Accents:** some feeds (franceinfo) reach the plugin with accented letters as stray Latin-1 bytes, which KOReader then drops from file names (`Socit`). Titles and feed names are re-encoded to UTF-8 first, so names keep their accents (`Société`).
 - **Purge:** at the start of each sync, articles older than `KEEP_DAYS` (5 by default) are deleted, judged by the publication date at the start of their file name (`26-12-16_07-46_…`), or by the file's date when there is none. Their reading data (`.sdr`), history and collection entries go with them, as when the file browser deletes a book. Only article files (`.epub`, `.html`, `.htm`, `.pdf`) in the feed folders are touched, never `feed_config.lua`; a feed folder left empty is removed.
+- If any of this fails for an article or a feed, it is processed as KOReader would without the patch: the sync never breaks.
 
-**Settings:** edit `SKIP_LINKS` and `SKIP_TITLES` at the top of the file (Lua patterns: escape `-` as `%-`), and `KEEP_DAYS` (`nil` keeps every article).
+**Settings:** at the top of the file: `SKIP_LINKS`, `SKIP_TITLES`, `SKIP_PAGES`, `SKIP_TEXTS` (Lua patterns: escape `-` as `%-`), `DROP_ELEMENTS`, `MIN_WORDS`, `MAX_TITLE`, and `KEEP_DAYS` (`nil` keeps every article).
 
 **Requirements:**
-- None. Each skipped item is logged (`news-downloader-filter: skipping …`) in `crash.log` if you want to check what was left out.
+- None. Each skipped or rejected article is logged (`news-downloader-filter: skipping …` / `rejecting …`) in `crash.log` if you want to check what was left out.
 
 ## 2-news-folder-newest-first.lua
 Lists the News downloader's articles newest first in its feed folders, and only there: the rest of the file browser keeps your own sort order.
@@ -64,6 +67,7 @@ Lists the News downloader's articles newest first in its feed folders, and only 
 **How it works:**
 - The News downloader names each article after its publication date (`26-12-16_07-46_Title.epub`), so sorting by name lists the oldest first, and sorting by date follows the download order (a sync fetches the newest article first).
 - The patch wraps `FileChooser:genItemTable()`: in a direct sub-folder of the News downloader's folder (its *Change download folder* setting, `<data dir>/news/` by default), files are sorted by name, reversed, whatever the file browser's sort settings say. Anywhere else nothing changes.
+- In those folders an article is listed by its title alone (the date prefix and `.epub` are hidden) with its publication date (`16/12 07:46`) on the right instead of its size. Only what is shown changes; files keep their names.
 - If sorting fails for any reason, the folder is listed in the usual order.
 
 **Requirements:**
