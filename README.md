@@ -42,6 +42,21 @@ Adds a Dashboard button (house icon) as the first, leftmost icon of the top menu
 - [dashboard.koplugin](https://github.com/t2ym5u/dashboard.koplugin) installed and enabled; without it, nothing is added.
 - Remembered tab positions shift by one the first time (the new icon takes the first slot).
 
+## 2-news-downloader-filter.lua
+Makes KOReader's News downloader (Tools > News downloader) skip what isn't worth reading on an e-reader: radio and TV replays, videos, weather reports, and the same article listed in several sections of a news site.
+
+**How it works:**
+- Uses `userpatch.registerPatchPluginFunc("newsdownloader", …)` to wrap the plugin's `processFeed()`: before anything is downloaded, items whose link matches `SKIP_LINKS` (e.g. `/replay-radio/`, `/video/`) or whose title matches `SKIP_TITLES` (e.g. `^VIDEO`, `Météo`) are removed from the feed.
+- Wraps `downloadFeed()` and `createFromDescription()` to remember the links and titles downloaded during the current sync; a later feed listing the same article skips it. The memory is reset at the start of each sync.
+- Skipped items don't count towards a feed's `limit`: with `limit = 3` you still get 3 articles that pass the filters.
+- Some feeds (franceinfo) reach the plugin with accented letters as stray Latin-1 bytes; titles are re-encoded to UTF-8 before matching, so `Météo` matches them too.
+- If filtering fails for any reason, the feed is processed unfiltered: the sync never breaks.
+
+**Settings:** edit `SKIP_LINKS` and `SKIP_TITLES` at the top of the file (Lua patterns: escape `-` as `%-`).
+
+**Requirements:**
+- None. Each skipped item is logged (`news-downloader-filter: skipping …`) in `crash.log` if you want to check what was left out.
+
 ---
 
 ## Credits
