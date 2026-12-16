@@ -32,6 +32,11 @@
 -- itself keeps its full title. Accents lost by KOReader's feed reader are
 -- restored in titles and feed folder names.
 --
+-- With SINGLE_FOLDER set, every feed's articles go to that one folder
+-- instead of a folder per feed, so they read as a single list; each
+-- article then names its source under its title ("franceinfo - Monde").
+-- Set SINGLE_FOLDER to nil for a folder per feed.
+--
 -- It also deletes, at the start of each sync, the articles older than
 -- KEEP_DAYS (by the date at the start of their file name, which is the
 -- article's publication date; by the file's date when there is none), with
@@ -77,6 +82,8 @@ local DROP_ELEMENTS = {
 }
 
 local MIN_WORDS = 350
+local SINGLE_FOLDER = "Actualités"
+local SOURCE_STYLE = "font-size: 0.85em; font-style: italic; text-indent: 0; text-align: left; margin-top: 0"
 local H1_STYLE = "font-size: 1.3em; font-weight: bold; text-indent: 0; text-align: left"
 local MAX_TITLE = 45 -- what one line of the file browser shows on a 6" screen
 local KEEP_DAYS = 5
@@ -478,10 +485,22 @@ userpatch.registerPatchPluginFunc("newsdownloader", function(plugin)
             end
             parent[key] = kept
             -- The feed's title names its folder: fix its encoding too.
+            local source
             local ok_t, feed_title = pcall(plugin.getFeedTitle, parent.title)
             if ok_t and type(feed_title) == "string" then
                 -- "franceinfo- Éco / Conso" -> "franceinfo - Éco - Conso" ("/" can't be in a folder name)
-                parent.title = util.trim(toUtf8(feed_title):gsub("%s*/%s*", " - "):gsub("(%S)%- ", "%1 - "))
+                source = util.trim(toUtf8(feed_title):gsub("%s*/%s*", " - "):gsub("(%S)%- ", "%1 - "))
+                parent.title = source
+            end
+            if SINGLE_FOLDER then
+                -- Every feed in one folder; the article names its source instead.
+                parent.title = SINGLE_FOLDER
+                if source and source ~= "" then
+                    for _, item in ipairs(kept) do
+                        local link = itemKeys(item)
+                        if link and titles[link] then titles[link].source = source end
+                    end
+                end
             end
         end)
         if not ok then
@@ -530,6 +549,13 @@ userpatch.registerPatchPluginFunc("newsdownloader", function(plugin)
         return ret
     end
 
+    -- "<p>franceinfo - Monde</p>" under the title, in single-folder mode.
+    local function sourceLine(t)
+        if not (SINGLE_FOLDER and t and t.source) then return "" end
+        local src = t.source:gsub("&", "&amp;"):gsub("<", "&lt;")
+        return string.format('<p style="%s">%s</p>', SOURCE_STYLE, src)
+    end
+
     -- Lightens the page, cuts the article out of it, and rejects transcripts
     -- and briefs before the EPUB is written.
     local ok_backend, backend = pcall(require, "epubdownloadbackend")
@@ -576,12 +602,15 @@ userpatch.registerPatchPluginFunc("newsdownloader", function(plugin)
                 local head_title = t and t.short or (light:match("<title[^>]*>(.-)</title>") or "")
                 local h1 = t and t.full or head_title
                 return string.format('<!DOCTYPE html><html><head><meta charset="UTF-8"><title>%s</title></head>'
-                    .. '<body><h1 style="%s">%s</h1>%s</body></html>', head_title, H1_STYLE, h1, body)
+                    .. '<body><h1 style="%s">%s</h1>%s%s</body></html>', head_title, H1_STYLE, h1,
+                    sourceLine(t), body)
             end
             -- Built from the feed's own text: tidy it the same way.
             if not filter_enable then
                 light = tidy(light, block_element)
                 light = light:gsub("<h1>", function() return '<h1 style="' .. H1_STYLE .. '">' end, 1)
+                local src = sourceLine(t)
+                if src ~= "" then light = light:gsub("</h1>", function() return "</h1>" .. src end, 1) end
             end
             if t then
                 light = light:gsub("<title[^>]*>.-</title>",
